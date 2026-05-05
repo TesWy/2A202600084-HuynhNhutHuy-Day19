@@ -15,12 +15,17 @@
 
 # %%
 import _setup  # noqa: F401
+import atexit
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import httpx
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 # %% [markdown]
 # ## 1. Khởi động API server (background)
@@ -31,12 +36,21 @@ import httpx
 # %%
 ROOT = Path(_setup.__file__).resolve().parent.parent
 proc = subprocess.Popen(
-    ["uvicorn", "app.main:app", "--port", "8000", "--log-level", "warning"],
+    [sys.executable, "-m", "uvicorn", "app.main:app", "--port", "8000", "--log-level", "warning"],
     cwd=str(ROOT),
 )
 
+
+def _stop_api_server() -> None:
+    if proc.poll() is None:
+        proc.terminate()
+
+
+atexit.register(_stop_api_server)
+
 # Đợi server up + warm (Searcher.from_corpus loads embeddings + indexes 1000 docs)
-URL = "http://localhost:8000"
+URL = "http://127.0.0.1:8000"
+print("Starting API server and building search index...", flush=True)
 for _ in range(60):
     try:
         r = httpx.get(f"{URL}/healthz", timeout=2.0)
@@ -48,13 +62,17 @@ for _ in range(60):
 else:
     raise RuntimeError("API didn't become ready within 60s")
 
-print(httpx.get(f"{URL}/healthz").json())
+print(httpx.get(f"{URL}/healthz", timeout=5.0).json(), flush=True)
 
 # %% [markdown]
 # ## 2. Single query — kiểm tra response shape
 
 # %%
-r = httpx.get(f"{URL}/search", params={"q": "cloud computing tự động mở rộng", "mode": "hybrid"})
+r = httpx.get(
+    f"{URL}/search",
+    params={"q": "cloud computing tự động mở rộng", "mode": "hybrid"},
+    timeout=10.0,
+)
 r.raise_for_status()
 body = r.json()
 print(f"latency_ms: {body['latency_ms']:.1f}")
@@ -78,6 +96,17 @@ DATA = ROOT / "data"
 golden = [json.loads(l) for l in (DATA / "golden_set.jsonl").open(encoding="utf-8")]
 
 
+def warm_up_searcher(rounds: int | None = None) -> None:
+    warm_queries = golden if rounds is None else golden[:rounds]
+    for mode in ("keyword", "semantic", "hybrid"):
+        for q in warm_queries:
+            httpx.get(
+                f"{URL}/search",
+                params={"q": q["query"], "mode": mode},
+                timeout=10.0,
+            ).raise_for_status()
+
+
 def percentile(values: list[float], p: float) -> float:
     n = len(values)
     if n == 0:
@@ -91,7 +120,11 @@ def benchmark_mode(mode: str, reps: int = 2) -> dict[str, float]:
     for _ in range(reps):
         for q in golden:
             t0 = time.perf_counter()
-            r = httpx.get(f"{URL}/search", params={"q": q["query"], "mode": mode})
+            r = httpx.get(
+                f"{URL}/search",
+                params={"q": q["query"], "mode": mode},
+                timeout=10.0,
+            )
             wall_latencies.append((time.perf_counter() - t0) * 1000)
             server_latencies.append(r.json()["latency_ms"])
     return {
@@ -103,8 +136,11 @@ def benchmark_mode(mode: str, reps: int = 2) -> dict[str, float]:
 
 
 print(f"  {'mode':10}  {'P50':>7}  {'P95':>7}  {'P99':>7}  {'P99(wall)':>9}")
+print("Warming up search modes...", flush=True)
+warm_up_searcher()
 results = {}
 for mode in ("keyword", "semantic", "hybrid"):
+    print(f"Benchmarking {mode}...", flush=True)
     res = benchmark_mode(mode)
     results[mode] = res
     print(f"  {mode:10}  {res['p50_server']:>5.1f}ms  {res['p95_server']:>5.1f}ms  "

@@ -20,6 +20,9 @@ import sys
 import time
 from pathlib import Path
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -39,7 +42,7 @@ def precision_at_k(retrieved_ids: list[str], relevant_ids: set[str], k: int = TO
 
 
 def main() -> int:
-    print("Day 19 benchmark — keyword vs semantic vs hybrid")
+    print("Day 19 benchmark — keyword vs semantic vs hybrid", flush=True)
     print("=" * 62)
 
     # ── Load golden set ─────────────────────────────────────────────────
@@ -47,10 +50,10 @@ def main() -> int:
     with (ROOT / "data" / "golden_set.jsonl").open(encoding="utf-8") as f:
         for line in f:
             golden.append(json.loads(line))
-    print(f"  Loaded {len(golden)} golden queries")
+    print(f"  Loaded {len(golden)} golden queries", flush=True)
 
     # ── Build searcher ──────────────────────────────────────────────────
-    print("  Building Searcher (this may take ~30s on first run — embedding the corpus)...")
+    print("  Building Searcher (this may take ~30s on first run — embedding the corpus)...", flush=True)
     t0 = time.perf_counter()
     searcher = Searcher.from_corpus(ROOT / "data" / "corpus_vn.jsonl")
     print(f"  Indexed {searcher.size} docs in {time.perf_counter() - t0:.1f}s\n")
@@ -99,6 +102,7 @@ def main() -> int:
     # ── Latency run (REPS reps × 50 queries) ────────────────────────────
     print(f"Latency — P50 / P95 / P99 over {REPS_PER_QUERY * len(golden)} calls/mode")
     for mode in ("keyword", "semantic", "hybrid"):
+        print(f"  Benchmarking {mode}...", flush=True)
         latencies = []
         for _ in range(REPS_PER_QUERY):
             for q in golden:

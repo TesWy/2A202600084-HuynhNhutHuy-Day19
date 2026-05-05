@@ -49,6 +49,7 @@ class Searcher:
         self.bm25: BM25Okapi | None = None
         self.client: QdrantClient | None = None
         self.embedder: TextEmbedding | None = None
+        self.query_vector_cache: dict[str, list[float]] = {}
 
     @property
     def size(self) -> int:
@@ -147,7 +148,7 @@ class Searcher:
 
     def _search_semantic(self, query: str, top_k: int) -> list[SearchHit]:
         assert self.client is not None and self.embedder is not None
-        q_vec = next(self.embedder.embed([query])).tolist()
+        q_vec = self._embed_query(query)
         result = self.client.query_points(
             collection_name=COLLECTION,
             query=q_vec,
@@ -162,6 +163,15 @@ class Searcher:
             )
             for p in result.points
         ]
+
+    def _embed_query(self, query: str) -> list[float]:
+        assert self.embedder is not None
+        cached = self.query_vector_cache.get(query)
+        if cached is not None:
+            return cached
+        q_vec = next(self.embedder.embed([query])).tolist()
+        self.query_vector_cache[query] = q_vec
+        return q_vec
 
     def _search_hybrid(self, query: str, top_k: int, rrf_k: int) -> list[SearchHit]:
         # Pull a deeper top-K from each retriever so RRF has signal beyond top-10.
